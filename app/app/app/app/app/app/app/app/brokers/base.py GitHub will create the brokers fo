@@ -1,0 +1,127 @@
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import Enum
+from typing import Optional
+
+
+class BrokerType(str, Enum):
+    DERIV = "deriv"
+    BINANCE = "binance"
+    EXNESS = "exness"
+    MT5 = "mt5"
+    HFM = "hfm"
+
+
+class AccountMode(str, Enum):
+    DEMO = "demo"
+    LIVE = "live"
+
+
+class OrderSide(str, Enum):
+    BUY = "buy"
+    SELL = "sell"
+
+
+@dataclass
+class AccountSnapshot:
+    broker: str
+    account_id: str
+    account_mode: str
+    currency: str
+    balance: Decimal
+    equity: Decimal
+    margin: Optional[Decimal] = None
+    free_margin: Optional[Decimal] = None
+    verified: bool = False
+
+
+@dataclass
+class OrderRequest:
+    symbol: str
+    side: OrderSide
+    quantity: Decimal
+    order_type: str = "market"
+    price: Optional[Decimal] = None
+    stop_loss: Optional[Decimal] = None
+    take_profit: Optional[Decimal] = None
+    client_order_id: Optional[str] = None
+
+
+@dataclass
+class OrderResult:
+    broker_order_id: str
+    client_order_id: Optional[str]
+    symbol: str
+    status: str
+    accepted: bool
+    message: str = ""
+
+
+class BrokerAdapterError(Exception):
+    """Base exception for broker adapter failures."""
+
+
+class BrokerAuthenticationError(BrokerAdapterError):
+    """Raised when broker authentication fails."""
+
+
+class BrokerConnectionError(BrokerAdapterError):
+    """Raised when a broker connection cannot be established."""
+
+
+class BrokerOrderError(BrokerAdapterError):
+    """Raised when a broker rejects or fails an order."""
+
+
+class BrokerAdapter(ABC):
+    """
+    Common interface for all broker integrations.
+
+    Every broker adapter must implement its own real authentication,
+    account verification, balance retrieval and order handling.
+
+    No adapter should report a successful connection or order unless
+    the broker has actually confirmed it.
+    """
+
+    broker_type: BrokerType
+
+    def __init__(self, account_mode: AccountMode):
+        self.account_mode = account_mode
+
+    @abstractmethod
+    async def connect(self) -> bool:
+        """Authenticate with the actual broker."""
+
+    @abstractmethod
+    async def disconnect(self) -> None:
+        """Close the broker connection."""
+
+    @abstractmethod
+    async def get_account_snapshot(self) -> AccountSnapshot:
+        """Retrieve verified account balance and equity."""
+
+    @abstractmethod
+    async def get_market_price(self, symbol: str) -> Decimal:
+        """Retrieve a current price from the broker."""
+
+    @abstractmethod
+    async def get_order_status(self, broker_order_id: str) -> OrderResult:
+        """Retrieve the actual status of an order."""
+
+    async def place_order(self, order: OrderRequest) -> OrderResult:
+        """
+        Live order execution is deliberately blocked in this foundation.
+
+        A concrete adapter must implement its own tested execution
+        method and pass the platform's separate live-trading controls.
+        """
+        raise BrokerOrderError(
+            "Order execution is not enabled in the broker foundation."
+        )
+
+    @property
+    def is_live_account(self) -> bool:
+        return self.account_mode == AccountMode.LIVE
