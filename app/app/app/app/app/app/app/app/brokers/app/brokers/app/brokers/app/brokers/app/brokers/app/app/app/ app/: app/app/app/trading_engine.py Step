@@ -1,0 +1,100 @@
+
+import logging
+from decimal import Decimal
+
+from app.brokers.base import (
+    BrokerConnectionError,
+    BrokerOrderError,
+    OrderRequest,
+    OrderResult,
+)
+from app.connection_manager import connection_manager
+from app.emergency_stop import emergency_stop
+from app.risk_management import (
+    RiskManager,
+    RiskLimitError,
+    risk_manager,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+class TradingEngine:
+    """
+    Central trading-control foundation.
+
+    The engine checks emergency-stop state and risk limits.
+    Actual order execution is deliberately blocked in this version.
+    """
+
+    def __init__(self, risk: RiskManager = risk_manager):
+        self.risk_manager = risk
+
+    async def evaluate_order(
+        self,
+        connection_id: str,
+        order: OrderRequest,
+        equity: Decimal,
+        proposed_risk_amount: Decimal,
+        proposed_exposure: Decimal,
+        daily_loss_amount: Decimal,
+        open_trade_count: int,
+    ) -> dict:
+
+        if emergency_stop.is_active():
+            return {
+                "approved": False,
+                "reason": "Emergency stop is active.",
+            }
+
+        if not connection_manager.is_connected(connection_id):
+            raise BrokerConnectionError(
+                "A verified broker connection is required."
+            )
+
+        decision = self.risk_manager.evaluate_trade(
+            equity=equity,
+            proposed_risk_amount=proposed_risk_amount,
+            proposed_exposure=proposed_exposure,
+            daily_loss_amount=daily_loss_amount,
+            open_trade_count=open_trade_count,
+        )
+
+        return {
+            "approved": decision.approved,
+            "reason": decision.reason,
+            "maximum_risk_amount": str(
+                decision.maximum_risk_amount
+            ),
+            "maximum_exposure_amount": str(
+                decision.maximum_exposure_amount
+            ),
+        }
+
+    async def execute_order(
+        self,
+        connection_id: str,
+        order: OrderRequest,
+    ) -> OrderResult:
+
+        if emergency_stop.is_active():
+            raise BrokerOrderError(
+                "Emergency stop is active. Order execution blocked."
+            )
+
+        if not connection_manager.is_connected(connection_id):
+            raise BrokerConnectionError(
+                "No verified broker connection is available."
+            )
+
+        # Execution remains disabled until the complete
+        # order authorization, persistence, idempotency,
+        # and broker reconciliation layers are implemented.
+        raise BrokerOrderError(
+            "Trading execution is disabled. "
+            "Complete demo testing and explicit authorization first."
+        )
+
+
+trading_engine = TradingEngine()
