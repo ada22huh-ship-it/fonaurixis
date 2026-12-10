@@ -1,0 +1,165 @@
+
+from enum import Enum
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import BrokerAccount, User
+from app.authentication import get_current_user
+
+
+router = APIRouter(
+    prefix="/api/v1/bindings",
+    tags=["Broker Bindings"],
+)
+
+
+class BrokerName(str, Enum):
+    DERIV = "deriv"
+    BINANCE = "binance"
+    EXNESS = "exness"
+    MT5 = "mt5"
+    HFM = "hfm"
+
+
+class AccountMode(str, Enum):
+    DEMO = "demo"
+    LIVE = "live"
+
+
+class BindingRequest(BaseModel):
+    broker: BrokerName
+    account_mode: AccountMode
+    account_id: Optional[str] = Field(default=None, max_length=150)
+    account_label: Optional[str] = Field(default=None, max_length=100)
+
+
+class BindingResponse(BaseModel):
+    id: int
+    broker: str
+    account_mode: str
+    account_id: Optional[str]
+    account_label: Optional[str]
+    is_connected: bool
+
+    class Config:
+        from_attributes = True
+
+
+@router.post(
+    "",
+    response_model=BindingResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_binding(
+    request: BindingRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Create a broker account record.
+
+    This records the user's selected broker and account type.
+    It does NOT authenticate with the broker or execute trades.
+    """
+
+    existing = (
+        db.query(BrokerAccount)
+        .filter(
+            BrokerAccount.user_id == current_user.id,
+            BrokerAccount.broker == request.broker.value,
+            BrokerAccount.account_type == request.account_mode.value,
+        )
+        .first()
+    )
+
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A binding for this broker and account mode already exists.",
+        )
+
+    binding = BrokerAccount(
+        user_id=current_user.id,
+        broker=request.broker.value,
+        account_type=request.account_mode.value,
+        account_id=request.account_id,
+        account_label=request.account_label,
+        is_connected=False,
+    )
+
+    db.add(binding)
+    db.commit()
+    db.refresh(binding)
+
+    return binding
+
+
+@router.get("", response_model=list[BindingResponse])
+def list_bindings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return (
+        db.query(BrokerAccount)
+        .filter(BrokerAccount.user_id == current_user.id)
+        .order_by(BrokerAccount.id.asc())
+        .all()
+    )
+
+
+@router.get("/{binding_id}", response_model=BindingResponse)
+def get_binding(
+    binding_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    binding = (
+        db.query(BrokerAccount)
+        .filter(
+            BrokerAccount.id == binding_id,
+            BrokerAccount.user_id == current_user.id,
+        )
+        .first()
+    )
+
+    if not binding:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Binding not found.",
+        )
+
+    return binding
+
+
+@router.delete("/{binding_id}")
+def delete_binding(
+    binding_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    binding = (
+        db.query(BrokerAccount)
+        .filter(
+            BrokerAccount.id == binding_id,
+            BrokerAccount.user_id == current_user.id,
+        )
+        .first()
+    )
+
+    if not binding:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Binding not found.",
+        )
+
+    db.delete(binding)
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Binding record deleted.",
+    }
